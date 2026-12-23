@@ -25,6 +25,8 @@ data class WeekdaySpend(
     /** How many times this weekday has occurred in the period so far. */
     val dayCount: Int,
     val averagePerDayMinor: Long?,
+    /** Can be above zero when expenses and refunds cancel out. */
+    val movementCount: Int,
 )
 
 data class PaymentMethodSpend(
@@ -76,6 +78,8 @@ data class SpendingAnalysis(
     val weekdays: List<WeekdaySpend>,
     /** Net spend dated on each elapsed day, starting with the period's first day. */
     val dailyNetSpendMinor: List<Long>,
+    /** Movements dated on each elapsed day, aligned with [dailyNetSpendMinor]. */
+    val dailyMovementCount: List<Int>,
     /** Largest net spend first. */
     val paymentMethods: List<PaymentMethodSpend>,
     /** Largest accounting amount first. */
@@ -109,12 +113,14 @@ data class SpendingAnalysis(
             val netSpend = movements.netSpendMinor()
             val (trend, stoppedAtCurrency) = trend(state, period)
             val foreign = foreignCurrencies(movements, period.accountingCurrency)
+            val byElapsedDay = movementsByElapsedDay(period, insights.elapsedDays, movements)
             return SpendingAnalysis(
                 insights = insights,
                 merchants = merchants(state, period, movements),
                 unnamedNetSpendMinor = movements.filter { merchantKey(it.merchant) == null }.netSpendMinor(),
                 weekdays = weekdays(period, insights.elapsedDays, movements),
-                dailyNetSpendMinor = dailyNetSpend(period, insights.elapsedDays, movements),
+                dailyNetSpendMinor = byElapsedDay.map { it.netSpendMinor() },
+                dailyMovementCount = byElapsedDay.map { it.size },
                 paymentMethods = paymentMethods(movements, netSpend),
                 foreignCurrencies = foreign,
                 foreignSharePercent = shareOf(foreign.map { it.accountingNetMinor }.sumMoneyExact(), netSpend),
@@ -157,20 +163,20 @@ data class SpendingAnalysis(
         private fun weekdays(period: Period, elapsedDays: Int, movements: List<Movement>): List<WeekdaySpend> {
             val dates = elapsedDates(period, elapsedDays)
             val counted = dates.toSet()
-            val netByWeekday = movements.filter { it.localDate in counted }
+            val byWeekday = movements.filter { it.localDate in counted }
                 .groupBy { it.localDate.dayOfWeek }
-                .mapValues { it.value.netSpendMinor() }
             val daysByWeekday = dates.groupingBy { it.dayOfWeek }.eachCount()
             return DayOfWeek.entries.map { day ->
-                val net = netByWeekday[day] ?: 0
+                val dated = byWeekday[day].orEmpty()
+                val net = dated.netSpendMinor()
                 val count = daysByWeekday[day] ?: 0
-                WeekdaySpend(day, net, count, count.takeIf { it > 0 }?.let { net / it })
+                WeekdaySpend(day, net, count, count.takeIf { it > 0 }?.let { net / it }, dated.size)
             }
         }
 
-        private fun dailyNetSpend(period: Period, elapsedDays: Int, movements: List<Movement>): List<Long> {
+        private fun movementsByElapsedDay(period: Period, elapsedDays: Int, movements: List<Movement>): List<List<Movement>> {
             val byDate = movements.groupBy { it.localDate }
-            return elapsedDates(period, elapsedDays).map { byDate[it].orEmpty().netSpendMinor() }
+            return elapsedDates(period, elapsedDays).map { byDate[it].orEmpty() }
         }
 
         private fun paymentMethods(movements: List<Movement>, netSpend: Long): List<PaymentMethodSpend> =

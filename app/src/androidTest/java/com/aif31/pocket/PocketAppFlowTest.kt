@@ -127,7 +127,7 @@ class PocketAppFlowTest {
         compose.onNodeWithTag("dashboard_list").performScrollToNode(hasTestTag("pocket_row_Supermercado"))
         compose.onNodeWithTag("rollover_Supermercado", useUnmergedTree = true).assertIsDisplayed()
         compose.onNodeWithText("Movimientos").performClick()
-        compose.onNodeWithText("- SAR 100.00").assertIsDisplayed()
+        compose.onNodeWithText("-\u00A0SAR\u00A0100.00").assertIsDisplayed()
         compose.onNodeWithText("Supermercado").assertIsDisplayed()
     }
 
@@ -315,17 +315,17 @@ class PocketAppFlowTest {
         compose.setContent { PocketApp(ledger, undoWindowMillis = 1_000) }
         compose.waitUntilExactlyOneExists(hasText("Inicio"), 5_000)
         compose.onNodeWithText("Movimientos").performClick()
-        compose.onNodeWithText("- SAR 10.00").performClick()
+        compose.onNodeWithText("-\u00A0SAR\u00A010.00").performClick()
         compose.onNodeWithText("Eliminar").performClick()
         compose.waitUntilExactlyOneExists(hasText("Deshacer"), 5_000)
         compose.onNodeWithText("Deshacer").performClick()
-        compose.waitUntilExactlyOneExists(hasText("- SAR 10.00"), 5_000)
+        compose.waitUntilExactlyOneExists(hasText("-\u00A0SAR\u00A010.00"), 5_000)
 
-        compose.onNodeWithText("- SAR 10.00").performClick()
+        compose.onNodeWithText("-\u00A0SAR\u00A010.00").performClick()
         compose.onNodeWithText("Eliminar").performClick()
         compose.waitUntilExactlyOneExists(hasText("Deshacer"), 5_000)
         compose.waitUntilDoesNotExist(hasText("Deshacer"), 5_000)
-        compose.onAllNodesWithText("- SAR 10.00").assertCountEquals(0)
+        compose.onAllNodesWithText("-\u00A0SAR\u00A010.00").assertCountEquals(0)
     }
 
     @Test

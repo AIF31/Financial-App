@@ -61,11 +61,11 @@ internal class DetectedMovementNotifier(private val context: Context) {
         )
         // The lock screen shows only the redacted public version; amounts stay private.
         val publicVersion = NotificationCompat.Builder(context, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_launcher)
+            .setSmallIcon(R.drawable.ic_stat_pocket)
             .setContentTitle("Pocket leyó un movimiento")
             .build()
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_launcher)
+            .setSmallIcon(R.drawable.ic_stat_pocket)
             .setContentTitle(alert.title)
             .setContentText(alert.text)
             .setStyle(NotificationCompat.BigTextStyle().bigText(alert.text))

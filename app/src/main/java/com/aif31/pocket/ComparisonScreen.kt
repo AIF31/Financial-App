@@ -23,6 +23,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -47,6 +49,7 @@ import com.aif31.pocket.data.LedgerState
 import com.aif31.pocket.data.Period
 import com.aif31.pocket.data.PeriodComparison
 import com.aif31.pocket.data.PeriodInsights
+import androidx.compose.ui.platform.LocalDensity
 import com.aif31.pocket.ui.CumulativeSpendChart
 import com.aif31.pocket.ui.MoneyText
 import com.aif31.pocket.ui.PocketComparisonBars
@@ -71,6 +74,7 @@ internal fun ComparisonScreen(
     baselinePeriodId: String?,
     onPeriodsChange: (periodId: String, baselinePeriodId: String?) -> Unit,
     onBack: () -> Unit,
+    snackbar: SnackbarHostState? = null,
 ) {
     val comparison = remember(state, periodId, baselinePeriodId) { baselinePeriodId?.let { PeriodComparison.of(state, periodId, it) } }
     val insights = remember(state, periodId, comparison) { comparison?.current ?: PeriodInsights.of(state, periodId) }
@@ -78,6 +82,7 @@ internal fun ComparisonScreen(
         topBar = {
             PocketTopAppBar(title = "Comparar periodos", onNavigateBack = onBack)
         },
+        snackbarHost = { snackbar?.let { SnackbarHost(it) } },
     ) { padding ->
         LazyColumn(
             modifier = Modifier.fillMaxSize().testTag("comparison_list"),
@@ -215,16 +220,16 @@ private fun ComparisonTable(current: PeriodInsights, baseline: PeriodInsights?) 
     val style = MaterialTheme.typography.bodyMedium
     val measurer = rememberTextMeasurer()
     BoxWithConstraints {
-        // Beside the label, each value column gets 1 part of 2.1 (or 3.1) of the width. When a number such as
-        // "7,500.00" cannot fit there, as with large fonts, labels move above their values so the numbers get
-        // the full width instead of wrapping mid-number.
+        // Beside the label, each value column gets 1 part of 2.1 (or 3.1) of the width left by the gaps. When an amount
+        // such as "SAR 128,450.00" cannot fit there, labels move above their values so the amounts get the full
+        // width instead of touching or wrapping mid-number.
         val valueColumns = if (baseline == null) 1 else 2
-        val besideLabelWidth = constraints.maxWidth / (LABEL_WEIGHT + valueColumns)
-        val widestNumber = rows.filter { it.amount }
+        val gaps = with(LocalDensity.current) { (COLUMN_GAP * valueColumns).toPx() }
+        val besideLabelWidth = (constraints.maxWidth - gaps) / (LABEL_WEIGHT + valueColumns)
+        val widestAmount = rows.filter { it.amount }
             .flatMap { row -> listOfNotNull(row.value(current), baseline?.let(row.value)) }
-            .flatMap { it.split(' ') }
             .maxOf { measurer.measure(it, style.copy(fontWeight = FontWeight.Medium)).size.width }
-        val stacked = widestNumber > besideLabelWidth
+        val stacked = widestAmount > besideLabelWidth
         Column {
             TableHeader(currentName, baselineName, stacked)
             HorizontalDivider()
@@ -251,13 +256,18 @@ private fun ComparisonTable(current: PeriodInsights, baseline: PeriodInsights?) 
 }
 
 private const val LABEL_WEIGHT = 1.1f
+private val COLUMN_GAP = 12.dp
 
 /** Cells repeat the row's spoken description, so screen readers would otherwise hear each row twice. */
 private val CoveredByRowDescription = Modifier.semantics { hideFromAccessibility() }
 
 @Composable
 private fun TableHeader(current: String, baseline: String?, stacked: Boolean) {
-    Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(
+        Modifier.fillMaxWidth().padding(vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(COLUMN_GAP),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
         if (!stacked) Spacer(Modifier.weight(LABEL_WEIGHT))
         Text(current, style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f), textAlign = TextAlign.End)
         if (baseline != null) {
@@ -281,12 +291,13 @@ private fun TableRow(
     if (stacked) {
         Column(Modifier.fillMaxWidth().padding(vertical = 8.dp).then(rowSemantics)) {
             Text(label, style = style, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = CoveredByRowDescription)
-            Row(Modifier.fillMaxWidth()) { TableValues(label, current, baseline, valueWeight, style) }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(COLUMN_GAP)) { TableValues(label, current, baseline, valueWeight, style) }
         }
         return
     }
     Row(
         Modifier.fillMaxWidth().padding(vertical = 8.dp).then(rowSemantics),
+        horizontalArrangement = Arrangement.spacedBy(COLUMN_GAP),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(label, style = style, modifier = CoveredByRowDescription.weight(LABEL_WEIGHT), color = MaterialTheme.colorScheme.onSurfaceVariant)

@@ -116,11 +116,11 @@ internal class PaceAlertNotifier(private val context: Context) {
         val pendingIntent = PendingIntent.getActivity(context, OPEN_DASHBOARD_REQUEST, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         // The lock screen shows only the redacted public version; amounts stay private.
         val publicVersion = NotificationCompat.Builder(context, PACE_ALERT_CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_launcher)
+            .setSmallIcon(R.drawable.ic_stat_pocket)
             .setContentTitle("Aviso de un Pocket")
             .build()
         val notification = NotificationCompat.Builder(context, PACE_ALERT_CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_launcher)
+            .setSmallIcon(R.drawable.ic_stat_pocket)
             .setContentTitle(alert.title)
             .setContentText(alert.text)
             .setStyle(NotificationCompat.BigTextStyle().bigText(alert.text))

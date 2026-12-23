@@ -32,7 +32,15 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.text.TextAutoSize
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.unit.sp
+import com.aif31.pocket.ui.LARGE_FONT_SCALE
+import com.aif31.pocket.ui.unbroken
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.TextFieldValue
@@ -52,6 +60,8 @@ internal fun PocketsScreen(
     state: LedgerState,
     ledger: PocketLedger,
     padding: PaddingValues,
+    /** Shows why the ledger refused a change made from the list. */
+    snackbar: SnackbarHostState? = null,
     onComparePeriod: (periodId: String) -> Unit = {},
 ) {
     var selected by remember { mutableStateOf<PocketPeriodSummary?>(null) }
@@ -122,7 +132,7 @@ internal fun PocketsScreen(
                             }
                         }
                         Button(onClick = {
-                            scope.launch { ledger.execute(LedgerCommand.MarkPeriodReviewed(selectedPeriod.id)) }
+                            scope.launch { ledger.executeReporting(LedgerCommand.MarkPeriodReviewed(selectedPeriod.id), snackbar) }
                         }) {
                             Text("Marcar periodo como revisado")
                         }
@@ -212,14 +222,21 @@ internal fun PocketsScreen(
                     verticalArrangement = Arrangement.spacedBy(16.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceEvenly,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        PocketSummaryMetric("Asignado", money(allocatedMinor), Modifier.weight(1f))
-                        VerticalDivider(Modifier.height(64.dp))
-                        PocketSummaryMetric("Disponible", money(availableMinor), Modifier.weight(1f))
+                    val allocated = MoneyText.unbroken(allocatedMinor, selectedCurrency)
+                    val available = MoneyText.unbroken(availableMinor, selectedCurrency)
+                    if (LocalDensity.current.fontScale > LARGE_FONT_SCALE) {
+                        PocketSummaryMetric("Asignado", allocated)
+                        PocketSummaryMetric("Disponible", available)
+                    } else {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            PocketSummaryMetric("Asignado", allocated, Modifier.weight(1f))
+                            VerticalDivider(Modifier.height(64.dp))
+                            PocketSummaryMetric("Disponible", available, Modifier.weight(1f))
+                        }
                     }
                     // Availability is budget plus rollover less net spend; say so, or rollover reads as unexplained money.
                     if (rolloverMinor != 0L || netSpendMinor != 0L) {
@@ -233,6 +250,7 @@ internal fun PocketsScreen(
                     Text(
                         "${money(unallocatedForPeriodMinor)} sin asignar",
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
                     )
                     selectedPeriod?.let { period ->
                         PeriodDetailsSection(
@@ -336,13 +354,15 @@ internal fun PocketsScreen(
                             )
                             Text("${summary.consumedPercent}%", color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = coveredByLabel)
                         }
-                        Row(
+                        // The badge moves to its own line when it doesn't fit beside the budget.
+                        FlowRow(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                            itemVerticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(
-                                budget,
+                                "Presupuesto ${MoneyText.unbroken(summary.budgetMinor, selectedCurrency)}",
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 style = MaterialTheme.typography.bodySmall,
                                 modifier = coveredByLabel,
@@ -389,9 +409,13 @@ internal fun PocketsScreen(
         if (!isHistorical && archivedPockets.isNotEmpty()) {
             item { Text("Archivados", style = MaterialTheme.typography.titleMedium) }
             items(archivedPockets, key = { "archived-${it.id}" }) { pocket ->
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text(pocket.name)
-                    TextButton(onClick = { scope.launch { ledger.execute(LedgerCommand.ArchivePocket(pocket.id, false)) } }) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(pocket.name, modifier = Modifier.weight(1f))
+                    TextButton(onClick = { scope.launch { ledger.executeReporting(LedgerCommand.ArchivePocket(pocket.id, false), snackbar) } }) {
                         Text("Restaurar")
                     }
                 }
@@ -422,7 +446,7 @@ internal fun PocketsScreen(
             change = revertibleChange,
             onConfirm = {
                 confirmingCurrencyRevert = false
-                scope.launch { ledger.execute(LedgerCommand.RevertCurrencyChange(currentPeriodId)) }
+                scope.launch { ledger.executeReporting(LedgerCommand.RevertCurrencyChange(currentPeriodId), snackbar) }
             },
             onDismiss = { confirmingCurrencyRevert = false },
         )
@@ -512,7 +536,13 @@ internal fun availabilityBreakdown(rolloverMinor: Long, netSpendMinor: Long, mon
 private fun PocketSummaryMetric(label: String, value: String, modifier: Modifier = Modifier) {
     Column(modifier = modifier, horizontalAlignment = Alignment.CenterHorizontally) {
         Text(label, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Text(value, style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.primary)
+        // Shrinks before it would break an amount across lines.
+        BasicText(
+            value,
+            style = MaterialTheme.typography.titleLarge.copy(color = MaterialTheme.colorScheme.primary),
+            maxLines = 1,
+            autoSize = TextAutoSize.StepBased(minFontSize = 12.sp, maxFontSize = MaterialTheme.typography.titleLarge.fontSize, stepSize = 0.5.sp),
+        )
     }
 }
 
@@ -644,7 +674,11 @@ private fun PocketEditorDialog(
                         }
                     }
                 }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
                     Text("Aplicar rollover")
                     Switch(rollover, { rollover = it })
                 }
@@ -792,9 +826,23 @@ private fun PocketManagementDialog(
                     }
                 }
                 Text("Fondos del periodo: ${money(state.periods.firstOrNull { it.id == periodId }?.newFundsMinor ?: 0)}")
+                val listed = state.pocketSummariesByPeriod[periodId].orEmpty().filterNot { it.pocket.archived || it.retiredThisPeriod }
+                val position = listed.indexOfFirst { it.pocket.id == summary.pocket.id }
+                fun move(direction: Int) {
+                    scope.launch { error = (ledger.execute(LedgerCommand.MovePocket(summary.pocket.id, direction)) as? LedgerResult.Rejected)?.message }
+                }
+                // The dialog covers the list, so the position is the only sign that the order changed.
+                if (position >= 0) {
+                    Text(
+                        "Posición ${position + 1} de ${listed.size}",
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.testTag("pocket_position").semantics { liveRegion = LiveRegionMode.Polite },
+                    )
+                }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     TextButton(
-                        onClick = { scope.launch { ledger.execute(LedgerCommand.MovePocket(summary.pocket.id, -1)) } },
+                        onClick = { move(-1) },
+                        enabled = position > 0,
                         modifier = Modifier.semantics { contentDescription = "Mover ${summary.pocket.name} arriba" },
                     ) {
                         Icon(Icons.Default.ArrowUpward, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -802,7 +850,8 @@ private fun PocketManagementDialog(
                         Text("Subir")
                     }
                     TextButton(
-                        onClick = { scope.launch { ledger.execute(LedgerCommand.MovePocket(summary.pocket.id, 1)) } },
+                        onClick = { move(1) },
+                        enabled = position in 0 until listed.lastIndex,
                         modifier = Modifier.semantics { contentDescription = "Mover ${summary.pocket.name} abajo" },
                     ) {
                         Icon(Icons.Default.ArrowDownward, contentDescription = null, modifier = Modifier.size(18.dp))

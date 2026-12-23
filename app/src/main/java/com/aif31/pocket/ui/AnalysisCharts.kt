@@ -501,9 +501,11 @@ internal fun SpendCalendar(
     start: LocalDate,
     totalDays: Int,
     dailyNetSpendMinor: List<Long>,
+    /** Aligned with [dailyNetSpendMinor]; expenses and refunds can cancel out to a net of zero. */
+    dailyMovementCount: List<Int>,
     currency: SupportedCurrency,
     modifier: Modifier = Modifier,
-    /** Called for an elapsed day with spending. */
+    /** Called for an elapsed day with Movements. */
     onDayClick: (LocalDate) -> Unit = {},
 ) {
     val hue = MaterialTheme.colorScheme.primary
@@ -524,7 +526,7 @@ internal fun SpendCalendar(
     }
     fun shade(spend: Long): Float = if (spend <= 0) 0f else 0.25f + 0.75f * spend / maxSpend
     Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        // The weekday header carries the calendar's spoken summary; each day with spending is its own button.
+        // The weekday header carries the calendar's spoken summary; each day with Movements is its own button.
         Row(Modifier.fillMaxWidth().clearAndSetSemantics { contentDescription = description }, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             DayOfWeek.entries.forEach {
                 Text(
@@ -548,7 +550,7 @@ internal fun SpendCalendar(
                     val spend = dailyNetSpendMinor.getOrNull(day)
                     val intensity = spend?.let(::shade) ?: 0f
                     val cellShape = RoundedCornerShape(4.dp)
-                    val tappable = spend != null && spend != 0L
+                    val tappable = spend != null && (dailyMovementCount.getOrNull(day) ?: 0) > 0
                     Box(
                         Modifier
                             .weight(1f)

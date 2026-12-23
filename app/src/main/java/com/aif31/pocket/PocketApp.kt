@@ -69,6 +69,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -401,7 +402,23 @@ fun PocketApp(
     val appScope = rememberCoroutineScope()
     // Tab entries are replaced, so retain their scroll, search and filters outside NavDisplay.
     // Movement drafts belong to the display's entry decorator and are discarded when popped.
+    val deletion = remember(ledger, snackbar, undoWindowMillis) { MovementDeletion(ledger, snackbar, appScope, undoWindowMillis) }
     val rootStateHolder = rememberSaveableStateHolder()
+
+    // Two taps can both arrive before the first one's destination is drawn. Opening only from the route the control
+    // belongs to, and closing only the route still on top, makes the second a no-op rather than a duplicate form or an
+    // emptied stack.
+    fun open(route: PocketRoute, from: NavKey) {
+        if (backStack.lastOrNull() == from) backStack.add(route)
+    }
+
+    fun close(route: NavKey) {
+        if (backStack.size > 1 && backStack.lastOrNull() == route) backStack.removeLastOrNull()
+    }
+
+    fun replace(route: NavKey, with: PocketRoute) {
+        if (backStack.lastOrNull() == route) backStack[backStack.lastIndex] = with
+    }
 
     fun navigateRoot(destination: RootScreen) {
         backStack[0] = RootRoute(destination)
@@ -413,7 +430,7 @@ fun PocketApp(
     LaunchedEffect(state, paceAlerts) { paceAlerts?.markSeen(state) }
 
     fun openComparison(periodId: String) {
-        backStack.add(ComparisonRoute(periodId, PeriodComparison.previousPeriodId(state, periodId)))
+        open(ComparisonRoute(periodId, PeriodComparison.previousPeriodId(state, periodId)), from = currentRoute)
     }
 
     LaunchedEffect(openMovementsRevision) {
@@ -449,9 +466,9 @@ fun PocketApp(
             snackbar = snackbar,
             onSectionChange = { section ->
                 if (section == null) {
-                    if (backStack.lastOrNull() is SettingsDetailRoute) backStack.removeLastOrNull()
+                    if (currentRoute is SettingsDetailRoute) close(currentRoute)
                 } else {
-                    backStack.add(SettingsDetailRoute(section))
+                    open(SettingsDetailRoute(section), from = currentRoute)
                 }
             },
         )
@@ -481,7 +498,7 @@ fun PocketApp(
                         if (rootNavigationVisible) {
                             when (screen) {
                                 RootScreen.DASHBOARD -> ExtendedFloatingActionButton(
-                                    onClick = { backStack.add(movementForm()) },
+                                    onClick = { open(movementForm(), from = currentRoute) },
                                     icon = { Icon(Icons.Default.Add, contentDescription = "Registrar gasto") },
                                     text = { Text("Registrar gasto") },
                                     modifier = Modifier.testTag("contextual_add"),
@@ -489,7 +506,7 @@ fun PocketApp(
                                     contentColor = MaterialTheme.colorScheme.onTertiary,
                                 )
                                 RootScreen.MOVEMENTS -> FloatingActionButton(
-                                    onClick = { backStack.add(movementForm()) },
+                                    onClick = { open(movementForm(), from = currentRoute) },
                                     modifier = Modifier.testTag("contextual_add"),
                                     containerColor = MaterialTheme.colorScheme.tertiary,
                                     contentColor = MaterialTheme.colorScheme.onTertiary,
@@ -526,9 +543,9 @@ fun PocketApp(
                                         state = state,
                                         padding = padding,
                                         onManagePockets = { navigateRoot(RootScreen.POCKETS) },
-                                        onRecordExpenseIn = { backStack.add(movementForm(pocketId = it)) },
+                                        onRecordExpenseIn = { open(movementForm(pocketId = it), from = currentRoute) },
                                         onComparePeriods = { openComparison(state.currentPeriod.id) },
-                                        onOpenAnalysis = { backStack.add(AnalysisRoute(it)) },
+                                        onOpenAnalysis = { open(AnalysisRoute(it), from = currentRoute) },
                                         recapDismissedPeriodId = preferenceState.recapDismissedPeriodId,
                                         onDismissRecap = { periodId -> appScope.launch { preferences?.dismissRecap(periodId) } },
                                     )
@@ -537,12 +554,12 @@ fun PocketApp(
                                         ledger = ledger,
                                         snackbar = snackbar,
                                         padding = padding,
-                                        undoWindowMillis = undoWindowMillis,
-                                        onRecordExpense = { backStack.add(movementForm()) },
-                                        onEditMovement = { backStack.add(movementForm(movementId = it.id)) },
-                                        onReviewSuggestion = { backStack.add(movementForm(suggestionId = it)) },
+                                        deletion = deletion,
+                                        onRecordExpense = { open(movementForm(), from = currentRoute) },
+                                        onEditMovement = { open(movementForm(movementId = it.id), from = currentRoute) },
+                                        onReviewSuggestion = { open(movementForm(suggestionId = it), from = currentRoute) },
                                     )
-                                    RootScreen.POCKETS -> PocketsScreen(state, ledger, padding, onComparePeriod = ::openComparison)
+                                    RootScreen.POCKETS -> PocketsScreen(state, ledger, padding, snackbar, onComparePeriod = ::openComparison)
                                     RootScreen.SETTINGS -> settingsContent(padding, null)
                                 }
                             }
@@ -560,7 +577,7 @@ fun PocketApp(
     }
     NavDisplay(
         backStack = backStack,
-        onBack = { backStack.removeLastOrNull() },
+        onBack = { if (backStack.size > 1) backStack.removeLastOrNull() },
         entryDecorators = listOf(rememberSaveableStateHolderNavEntryDecorator()),
         transitionSpec = { EnterTransition.None togetherWith ExitTransition.None },
         popTransitionSpec = { EnterTransition.None togetherWith ExitTransition.None },
@@ -573,14 +590,19 @@ fun PocketApp(
             entry<MovementRoute>(clazzContentKey = { it.instanceId }) { movementRoute ->
                 val movementBeingEdited = state.movements.firstOrNull { it.id == movementRoute.movementId }
                 val suggestion = state.movementSuggestions.firstOrNull { it.id == movementRoute.suggestionId }
-                if (movementRoute.suggestionId != null && suggestion == null) {
+                val movementMissing = movementRoute.movementId != null && movementBeingEdited == null
+                if (movementMissing || movementRoute.suggestionId != null && suggestion == null) {
                     if (currentRoute == movementRoute) {
                         AlertDialog(
-                            onDismissRequest = { backStack.removeLastOrNull() },
-                            title = { Text("Sugerencia no disponible") },
-                            text = { Text("Esta sugerencia ya fue revisada o expiró.") },
+                            onDismissRequest = { close(movementRoute) },
+                            title = { Text(if (movementMissing) "Movimiento no disponible" else "Sugerencia no disponible") },
+                            text = {
+                                Text(
+                                    if (movementMissing) "Este movimiento ya no existe." else "Esta sugerencia ya fue revisada o expiró.",
+                                )
+                            },
                             confirmButton = {
-                                TextButton(onClick = { backStack.removeLastOrNull() }) { Text("Cerrar") }
+                                TextButton(onClick = { close(movementRoute) }) { Text("Cerrar") }
                             },
                         )
                     }
@@ -591,14 +613,14 @@ fun PocketApp(
                         defaultExpenseCurrency = preferenceState.defaultExpenseCurrency,
                         onlineFxEnabled = preferenceState.onlineFxEnabled,
                         exchangeRates = exchangeRates,
-                        onDismiss = { backStack.removeLastOrNull() },
+                        onDismiss = { close(movementRoute) },
                         onSaved = {
                             // A form stacked over another Movement form (the launcher shortcut over an edit) returns to it
                             // with its draft, and one opened from an analysis list returns to that list; only a form opened
                             // from a root screen goes back to that screen.
                             val underneath = backStack.getOrNull(backStack.lastIndex - 1)
                             if (underneath is MovementRoute || underneath is MovementDrillRoute) {
-                                backStack.removeLastOrNull()
+                                close(movementRoute)
                             } else {
                                 navigateRoot(if (movementRoute.movementId == null) RootScreen.DASHBOARD else RootScreen.MOVEMENTS)
                             }
@@ -621,8 +643,9 @@ fun PocketApp(
                     state = state,
                     periodId = comparisonRoute.periodId,
                     baselinePeriodId = comparisonRoute.baselinePeriodId,
-                    onPeriodsChange = { periodId, baselineId -> backStack[backStack.lastIndex] = ComparisonRoute(periodId, baselineId) },
-                    onBack = { backStack.removeLastOrNull() },
+                    onPeriodsChange = { periodId, baselineId -> replace(comparisonRoute, ComparisonRoute(periodId, baselineId)) },
+                    onBack = { close(comparisonRoute) },
+                    snackbar = snackbar,
                 )
             }
 
@@ -630,17 +653,18 @@ fun PocketApp(
                 AnalysisScreen(
                     state = state,
                     periodId = analysisRoute.periodId,
-                    onPeriodChange = { backStack[backStack.lastIndex] = AnalysisRoute(it) },
-                    onOpenMovements = { drill, title -> backStack.add(MovementDrillRoute(drill, title)) },
-                    onBack = { backStack.removeLastOrNull() },
+                    onPeriodChange = { replace(analysisRoute, AnalysisRoute(it)) },
+                    onOpenMovements = { drill, title -> open(MovementDrillRoute(drill, title), from = analysisRoute) },
+                    onBack = { close(analysisRoute) },
                     sectionOrder = AnalysisSection.ordered(preferenceState.analysisSectionOrder),
                     onSectionOrderChange = { order -> appScope.launch { preferences?.setAnalysisSectionOrder(order.map { it.name }) } },
+                    snackbar = snackbar,
                 )
             }
 
             entry<MovementDrillRoute> { drillRoute ->
                 Scaffold(
-                    topBar = { PocketTopAppBar(title = drillRoute.title, onNavigateBack = { backStack.removeLastOrNull() }) },
+                    topBar = { PocketTopAppBar(title = drillRoute.title, onNavigateBack = { close(drillRoute) }) },
                     snackbarHost = { SnackbarHost(snackbar) },
                 ) { padding ->
                     MovementsScreen(
@@ -648,9 +672,9 @@ fun PocketApp(
                         ledger = ledger,
                         snackbar = snackbar,
                         padding = padding,
-                        undoWindowMillis = undoWindowMillis,
-                        onRecordExpense = { backStack.add(movementForm()) },
-                        onEditMovement = { backStack.add(movementForm(movementId = it.id)) },
+                        deletion = deletion,
+                        onRecordExpense = { open(movementForm(), from = drillRoute) },
+                        onEditMovement = { open(movementForm(movementId = it.id), from = drillRoute) },
                         drill = drillRoute.drill,
                     )
                 }
@@ -754,7 +778,7 @@ private fun OnboardingScreen(
                             value = funds,
                             onValueChange = { funds = it; error = null },
                             label = { Text("Fondos nuevos (${accountingCurrency.name})") },
-                            prefix = { Text(accountingCurrency.name) },
+                            prefix = { Text(accountingCurrency.name, Modifier.padding(end = 4.dp)) },
                             singleLine = true,
                             isError = error != null,
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Next),
@@ -877,10 +901,12 @@ private fun MovementDialog(
 @Composable
 private fun RootDestinationLabel(label: String) {
     val style = LocalTextStyle.current
+    // In dp, because a minimum in sp grows with the font size and at the largest one no longer fits the tab.
+    val smallest = with(LocalDensity.current) { 10.dp.toSp() }
     BasicText(
         label,
         style = style.copy(color = style.color.takeOrElse { LocalContentColor.current }),
         maxLines = 1,
-        autoSize = TextAutoSize.StepBased(minFontSize = 8.sp, maxFontSize = style.fontSize, stepSize = 0.5.sp),
+        autoSize = TextAutoSize.StepBased(minFontSize = smallest, maxFontSize = style.fontSize, stepSize = 0.5.sp),
     )
 }

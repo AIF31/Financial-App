@@ -2,6 +2,19 @@
 
 Notable repository changes are recorded here for future maintainers.
 
+## 2026-12-23
+
+### Readiness audit fixes (1.0.18)
+
+- **Reordering Pockets works.** **Subir** and **Bajar** saved an order that no list read. Lists now follow it, moves step over archived Pockets, and the dialog shows the position.
+- **Undo covers a series.** Several quick deletions share one **Deshacer**, which stays available after changing tab or going back to Análisis.
+- **Refused changes say why** in Pockets, Ajustes and Movimientos instead of doing nothing.
+- **Money.** **Cubrir con otro Pocket** no longer offers released rollover that can't become budget. No stored amount or formula changed.
+- **Notifications.** The daily reminder no longer drifts later after a delayed run, or repeats after one slightly early. Movement and pace alerts use the status bar icon.
+- **Navigation.** Double taps open and close one screen. Editing a deleted Movement says so. Filters keep their choice when new periods or currencies appear.
+- **Layout.** Amounts, badges, tab labels and the comparison table hold together with six-digit amounts and font scales up to 2.0.
+- The full list, checks and gaps are in `docs/audits/2026-12-23-readiness-audit.md`.
+
 ## 2026-11-13
 
 ### Gradle daemon pinned to JDK 25 (1.0.17)

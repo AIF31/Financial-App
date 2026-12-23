@@ -22,7 +22,7 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlin.math.abs
 
-private const val NO_BREAK_SPACE = '\u00A0'
+internal const val NO_BREAK_SPACE = '\u00A0'
 private val monthLabel = DateTimeFormatter.ofPattern("MMM", Locale.forLanguageTag("es"))
 
 /** "SAR 1,234.00" with a no-break space, so a line never ends between the currency and its amount. */
