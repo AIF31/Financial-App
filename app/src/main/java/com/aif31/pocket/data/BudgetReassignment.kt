@@ -1,5 +1,6 @@
 package com.aif31.pocket.data
 
+import com.aif31.pocket.domain.sumMoneyExact
 import java.math.BigDecimal
 import java.math.RoundingMode
 
@@ -29,7 +30,12 @@ object BudgetReassignment {
             .filterNot { it.atRisk || it.pocket.id in insights.runOutDateByPocket || it.pocket.id in insights.unconfirmedRunOutPocketIds }
             .map { BudgetReassignmentSource(it.pocket.id, it.pocket.name, minOf(it.availabilityMinor, it.budgetMinor)) }
             .sortedByDescending { it.maximumMinor }
-        val unassigned = state.unallocatedMinorByPeriod[periodId]?.takeIf { it > 0 }
+        // Budgets are capped at the period's new funds, so rollover released by an archived Pocket, which also counts
+        // as unassigned, cannot be moved into a budget and is not offered.
+        val assignable = runCatching {
+            Math.subtractExact(state.currentPeriod.newFundsMinor, pockets.map { it.budgetMinor }.sumMoneyExact())
+        }.getOrDefault(0)
+        val unassigned = state.unallocatedMinorByPeriod[periodId]?.let { minOf(it, assignable) }?.takeIf { it > 0 }
             ?.let { BudgetReassignmentSource(null, "Sin asignar", it) }
         return BudgetReassignmentOptions(needed, listOfNotNull(unassigned) + donors)
     }

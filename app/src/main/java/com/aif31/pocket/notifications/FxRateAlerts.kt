@@ -167,7 +167,7 @@ class FxRateAlertWorker(context: Context, parameters: WorkerParameters) : Corout
         }
         if (outcome == FxRateAlertOutcome.RETRY && runAttemptCount < MAX_RETRIES) return Result.retry()
         val alert = app.preferences.state.first().fxRateAlert
-        if (alert.enabled) runCatching { fxRateAlertScheduler(applicationContext).realign(id, alert.time) }
+        if (alert.enabled) fxRateAlertScheduler(applicationContext).realign(id, alert.time)
         return Result.success()
     }
 

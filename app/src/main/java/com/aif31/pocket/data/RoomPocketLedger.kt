@@ -369,8 +369,10 @@ class RoomPocketLedger(
         val from = pockets.indexOfFirst { it.id == command.pocketId }
         require(from >= 0) { "Pocket inexistente" }
         require(!pockets[from].archived) { "El Pocket está archivado" }
-        val to = (from + command.direction).coerceIn(0, pockets.lastIndex)
-        if (from != to) {
+        // Archived Pockets keep their place but are not in the list being reordered, so a move steps over them.
+        var to = from + command.direction
+        while (to in pockets.indices && pockets[to].archived) to += command.direction
+        if (from != to && to in pockets.indices) {
             val moved = pockets.removeAt(from)
             pockets.add(to, moved)
             dao.putPockets(pockets.mapIndexed { index, pocket -> pocket.copy(sortOrder = index) })
@@ -883,6 +885,7 @@ class RoomPocketLedger(
         val suggestions = suggestionEntities.filter { it.expiresAtUtcMillis > clock.millis() }.mapNotNull { it.toModel() }
         if (current == null) return LedgerState(periods = periods, pocketCatalog = pocketCatalog, movements = movements, movementSuggestions = suggestions)
         val pocketModels = pocketEntities.associate { it.id to it.toModel() }
+        val catalogPosition = pocketCatalog.withIndex().associate { (index, pocket) -> pocket.id to index }
         val spend = MovementSpend.of(movementEntities)
         val allocationsByPeriod = allocations.groupBy { it.periodId }
         val snapshotsByPeriod = periodPockets.groupBy { it.periodId }
@@ -891,7 +894,8 @@ class RoomPocketLedger(
             val periodSpend = spend.forPeriod(periodId)
             val periodAllocations = allocationsByPeriod[periodId].orEmpty().associateBy { it.pocketId }
             val periodReleases = releasesByPeriod[periodId].orEmpty().associateBy { it.pocketId }
-            return snapshotsByPeriod[periodId].orEmpty().mapNotNull { snapshot ->
+            // In the user's order; storage order would leave every list as it was after a reorder.
+            return snapshotsByPeriod[periodId].orEmpty().sortedBy { catalogPosition[it.pocketId] }.mapNotNull { snapshot ->
                 val pocket = pocketModels[snapshot.pocketId] ?: return@mapNotNull null
                 val allocation = periodAllocations[pocket.id]
                 val pocketSpend = periodSpend[pocket.id] ?: SpendTotals.NONE

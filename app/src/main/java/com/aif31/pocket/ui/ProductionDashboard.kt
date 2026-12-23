@@ -569,8 +569,8 @@ private fun PocketProgressRow(
 ) {
     val colors = status.presentation()
     val available = availableText(summary.availabilityMinor, accountingCurrency)
-    val rollover = "Rollover: ${MoneyText.format(summary.rolloverMinor, accountingCurrency)}"
-    val consumption = "${summary.consumedPercent}% consumido · Presupuesto ${MoneyText.format(summary.budgetMinor, accountingCurrency)}"
+    fun rollover(amount: String) = "Rollover: $amount"
+    fun consumption(budget: String) = "${summary.consumedPercent}% consumido · Presupuesto $budget"
     // The card's label already says all of this; exposing the pieces too would make screen readers repeat it.
     val coveredByLabel = Modifier.semantics { hideFromAccessibility() }
     // The whole card records a spend in this Pocket. A separate small button at the row's end would sit in the
@@ -580,7 +580,7 @@ private fun PocketProgressRow(
             .clip(CardDefaults.shape)
             .clickable(onClickLabel = "Registrar gasto en ${summary.pocket.name}", onClick = onRecordExpense)
             // A card scrolled partly out of view exposes only its visible children, so it carries its own label.
-            .semantics { contentDescription = listOfNotNull(summary.pocket.name, available.text, rollover, runOut, consumption, colors.label).joinToString(". ") }
+            .semantics { contentDescription = listOfNotNull(summary.pocket.name, available.text, rollover(MoneyText.format(summary.rolloverMinor, accountingCurrency)), runOut, consumption(MoneyText.format(summary.budgetMinor, accountingCurrency)), colors.label).joinToString(". ") }
             .testTag("pocket_row_${summary.pocket.name}"),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
     ) {
@@ -599,7 +599,7 @@ private fun PocketProgressRow(
                         modifier = coveredByLabel,
                     )
                     Text(
-                        rollover,
+                        rollover(MoneyText.unbroken(summary.rolloverMinor, accountingCurrency)),
                         modifier = coveredByLabel.testTag("rollover_${summary.pocket.name}"),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         style = MaterialTheme.typography.bodySmall,
@@ -630,18 +630,27 @@ private fun PocketProgressRow(
                 trackColor = MaterialTheme.colorScheme.surfaceVariant,
                 drawStopIndicator = {},
             )
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
+            val consumed = @Composable { textModifier: Modifier ->
                 Text(
-                    consumption,
+                    consumption(MoneyText.unbroken(summary.budgetMinor, accountingCurrency)),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     style = MaterialTheme.typography.bodySmall,
-                    modifier = coveredByLabel.weight(1f),
+                    modifier = coveredByLabel.then(textModifier),
                 )
+            }
+            // Beside the badge, large text would be squeezed until it split words and amounts.
+            if (LocalDensity.current.fontScale > LARGE_FONT_SCALE) {
+                consumed(Modifier)
                 PocketStatusBadge(status, coveredByLabel)
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    consumed(Modifier.weight(1f))
+                    PocketStatusBadge(status, coveredByLabel)
+                }
             }
         }
     }

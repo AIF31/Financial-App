@@ -260,7 +260,7 @@ class PocketAppHostFlowTest {
         compose.onNodeWithTag("dashboard_list").performScrollToNode(hasTestTag("pocket_row_Supermercado"))
         compose.onNodeWithTag("rollover_Supermercado", useUnmergedTree = true).assertIsDisplayed()
         compose.onNodeWithText("Movimientos").performClick()
-        compose.onNodeWithText("- SAR 100.00").assertIsDisplayed()
+        compose.onNodeWithText("-\u00A0SAR\u00A0100.00").assertIsDisplayed()
     }
 
     @Test
@@ -585,17 +585,17 @@ class PocketAppHostFlowTest {
         compose.setContent { PocketApp(ledger, undoWindowMillis = 1_000) }
         compose.waitUntilExactlyOneExists(hasText("Inicio"), 5_000)
         compose.onNodeWithText("Movimientos").performClick()
-        compose.onNodeWithText("- SAR 10.00").performClick()
+        compose.onNodeWithText("-\u00A0SAR\u00A010.00").performClick()
         compose.onNodeWithText("Eliminar").performClick()
         compose.waitUntilExactlyOneExists(hasText("Deshacer"), 5_000)
         compose.onNodeWithText("Deshacer").performClick()
-        compose.waitUntilExactlyOneExists(hasText("- SAR 10.00"), 5_000)
+        compose.waitUntilExactlyOneExists(hasText("-\u00A0SAR\u00A010.00"), 5_000)
 
-        compose.onNodeWithText("- SAR 10.00").performClick()
+        compose.onNodeWithText("-\u00A0SAR\u00A010.00").performClick()
         compose.onNodeWithText("Eliminar").performClick()
         compose.waitUntilExactlyOneExists(hasText("Deshacer"), 5_000)
         compose.waitUntilDoesNotExist(hasText("Deshacer"), 5_000)
-        compose.onAllNodesWithText("- SAR 10.00").assertCountEquals(0)
+        compose.onAllNodesWithText("-\u00A0SAR\u00A010.00").assertCountEquals(0)
     }
 
     @Test
@@ -1333,20 +1333,20 @@ class PocketAppHostFlowTest {
         compose.waitUntilExactlyOneExists(hasText("Pockets"), 5_000)
         compose.onNodeWithText("Pockets").performClick()
         compose.waitUntilExactlyOneExists(hasTestTag("pockets_list"), 5_000)
-        compose.onNodeWithTag("pockets_list").performScrollToNode(hasText("Presupuesto MXN 200.00"))
-        compose.onNodeWithText("Presupuesto MXN 200.00").assertIsDisplayed()
+        compose.onNodeWithTag("pockets_list").performScrollToNode(hasText("Presupuesto MXN\u00A0200.00"))
+        compose.onNodeWithText("Presupuesto MXN\u00A0200.00").assertIsDisplayed()
         compose.onAllNodesWithText("Cambiar moneda", substring = true).assertCountEquals(0)
 
         compose.onNodeWithTag("pockets_list").performScrollToNode(hasTestTag("period_selector"))
         compose.onNodeWithTag("period_selector").performScrollToNode(hasText("25 feb – 24 mar 2026"))
         compose.onNodeWithText("25 feb – 24 mar 2026").performClick()
         compose.onNodeWithText("Moneda del periodo · SAR").assertIsDisplayed()
-        compose.onNodeWithTag("pockets_list").performScrollToNode(hasText("Presupuesto SAR 100.00"))
-        compose.onNodeWithText("Presupuesto SAR 100.00").assertIsDisplayed()
+        compose.onNodeWithTag("pockets_list").performScrollToNode(hasText("Presupuesto SAR\u00A0100.00"))
+        compose.onNodeWithText("Presupuesto SAR\u00A0100.00").assertIsDisplayed()
 
         compose.onNodeWithText("Movimientos").performClick()
-        compose.waitUntilExactlyOneExists(hasText("- MXN 20.00"), 5_000)
-        compose.onNodeWithText("- MXN 20.00").assertIsDisplayed()
+        compose.waitUntilExactlyOneExists(hasText("-\u00A0MXN\u00A020.00"), 5_000)
+        compose.onNodeWithText("-\u00A0MXN\u00A020.00").assertIsDisplayed()
     }
 
     @Test
@@ -1550,8 +1550,8 @@ class PocketAppHostFlowTest {
         val (archivedId, movedId) = runBlocking {
             ledger.execute(LedgerCommand.Initialize(100_000))
             val catalog = ledger.state.first { !it.needsOnboarding }.pocketCatalog
-            val archived = catalog.first()
-            val moved = catalog[1]
+            val archived = catalog[1]
+            val moved = catalog[2]
             ledger.execute(LedgerCommand.AddMovement(
                 id = "archived-history", pocketId = archived.id, type = MovementType.EXPENSE,
                 accountingAmountMinor = 1_000, occurredAtUtcMillis = clock.millis(),
@@ -1570,7 +1570,7 @@ class PocketAppHostFlowTest {
         compose.waitUntilExactlyOneExists(hasText("Movimientos"), 5_000)
         compose.onNodeWithText("Movimientos").performClick()
         compose.onNodeWithTag("filter_pocket").performClick()
-        compose.onNodeWithTag("filter_pocket_option_1").performClick()
+        compose.onNodeWithTag("filter_pocket_option_2").performClick()
         compose.onNodeWithText("Histórico").assertExists()
         compose.onAllNodesWithText("Otro").assertCountEquals(0)
 

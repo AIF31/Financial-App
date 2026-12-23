@@ -19,16 +19,17 @@ import androidx.work.WorkInfo
 import androidx.work.Operation
 import androidx.work.WorkerParameters
 import com.aif31.pocket.MainActivity
+import com.aif31.pocket.PocketApplication
 import com.aif31.pocket.R
-import com.google.common.util.concurrent.ListenableFuture
 import java.time.Clock
 import java.time.Duration
+import java.time.Instant
 import java.time.LocalTime
 import java.time.ZoneId
-import java.time.ZonedDateTime
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 
 interface ReminderScheduler {
@@ -40,12 +41,15 @@ interface ReminderScheduler {
     }
 }
 
-class WorkReminderScheduler(context: Context) : ReminderScheduler by DailyNotificationScheduler(
+class WorkReminderScheduler(context: Context) : ReminderScheduler by reminderScheduler(context)
+
+internal fun reminderScheduler(context: Context, clock: Clock = Clock.systemUTC()) = DailyNotificationScheduler(
     context = context,
     workName = "daily-spending-review",
     channelId = CHANNEL_ID,
     createChannel = ::createReminderChannel,
     request = { PeriodicWorkRequestBuilder<ReminderWorker>(24, TimeUnit.HOURS) },
+    clock = clock,
 )
 
 /**
@@ -75,10 +79,18 @@ internal class DailyNotificationScheduler(
 
     /**
      * Moves the next run of the work [id] back to the next [time]. A periodic run delayed by its constraints restarts
-     * the 24-hour period from when it finished, so without this every later run would keep the delay.
+     * the 24-hour period from when it finished, so without this every later run would keep the delay. A run slightly
+     * before [time], as after a clock correction, counts as that day's. Returns once the change is stored; if it can't
+     * be, the work keeps its 24-hour period.
      */
-    fun realign(id: UUID, time: LocalTime): ListenableFuture<WorkManager.UpdateResult> =
-        WorkManager.getInstance(context).updateWork(request().setId(id).setNextScheduleTimeOverride(nextRunMillis(time)).build())
+    suspend fun realign(id: UUID, time: LocalTime) {
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val next = nextRunMillis(time, after = clock.instant().plus(EARLY_TOLERANCE))
+                WorkManager.getInstance(context).updateWork(request().setId(id).setNextScheduleTimeOverride(next).build()).get()
+            }
+        }
+    }
 
     override suspend fun applyAndCheck(enabled: Boolean, time: LocalTime): ReminderStatus = withContext(Dispatchers.IO) {
         enqueue(enabled, time).result.get()
@@ -93,11 +105,15 @@ internal class DailyNotificationScheduler(
         resolveReminderStatus(enabled, notificationsPermitted(context), channel != null && channel.importance != NotificationManager.IMPORTANCE_NONE, scheduled)
     }
 
-    private fun nextRunMillis(time: LocalTime): Long {
-        val now = ZonedDateTime.now(clock.withZone(ZoneId.of("Asia/Riyadh")))
-        var next = now.withHour(time.hour).withMinute(time.minute).withSecond(0).withNano(0)
-        if (!next.isAfter(now)) next = next.plusDays(1)
+    private fun nextRunMillis(time: LocalTime, after: Instant = clock.instant()): Long {
+        val from = after.atZone(ZoneId.of("Asia/Riyadh"))
+        var next = from.withHour(time.hour).withMinute(time.minute).withSecond(0).withNano(0)
+        if (!next.isAfter(from)) next = next.plusDays(1)
         return next.toInstant().toEpochMilli()
+    }
+
+    private companion object {
+        val EARLY_TOLERANCE: Duration = Duration.ofMinutes(5)
     }
 }
 
@@ -119,10 +135,20 @@ private fun createReminderChannel(context: Context) {
 
 class ReminderWorker(context: Context, parameters: WorkerParameters) : CoroutineWorker(context, parameters) {
     override suspend fun doWork(): Result {
+        remind()
+        // Each run restarts the 24-hour period from when it finished, so a run Android delayed would delay every later one.
+        val preferences = (applicationContext as? PocketApplication)?.preferences?.state?.first()
+        if (preferences?.reminderEnabled == true) {
+            reminderScheduler(applicationContext).realign(id, preferences.reminderTime)
+        }
+        return Result.success()
+    }
+
+    private fun remind() {
         createReminderChannel(applicationContext)
         if (android.os.Build.VERSION.SDK_INT >= 33 &&
             ContextCompat.checkSelfPermission(applicationContext, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-        ) return Result.success()
+        ) return
 
         val intent = Intent(applicationContext, MainActivity::class.java)
         val pendingIntent = PendingIntent.getActivity(
@@ -140,7 +166,6 @@ class ReminderWorker(context: Context, parameters: WorkerParameters) : Coroutine
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .build()
         NotificationManagerCompat.from(applicationContext).notify(DAILY_NOTIFICATION_ID, notification)
-        return Result.success()
     }
 
     private companion object {

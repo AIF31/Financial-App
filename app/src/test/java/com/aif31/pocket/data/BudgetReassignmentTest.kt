@@ -75,6 +75,19 @@ class BudgetReassignmentTest {
         assertNull(BudgetReassignment.of(state(summary("target", 0, Long.MIN_VALUE)), period.id, "target")!!.neededMinor)
     }
 
+    @Test fun released_rollover_is_not_offered_because_budgets_are_capped_at_new_funds() {
+        // 1,000.00 of new funds, 994.00 budgeted, and 50.00 released by an archived Pocket: 56.00 is unassigned, but
+        // only the 6.00 of new funds can become budget.
+        val target = summary("target", 1_000, -235)
+        val state = state(target, summary("other", 98_400, 0)).copy(unallocatedMinorByPeriod = mapOf(period.id to 5_600L))
+        assertEquals(
+            listOf(BudgetReassignmentSource(null, "Sin asignar", 600)),
+            BudgetReassignment.of(state, period.id, "target")!!.sources,
+        )
+        val fullyBudgeted = state(target, summary("other", 99_000, 0)).copy(unallocatedMinorByPeriod = mapOf(period.id to 5_000L))
+        assertEquals(emptyList<BudgetReassignmentSource>(), BudgetReassignment.of(fullyBudgeted, period.id, "target")!!.sources)
+    }
+
     @Test fun sources_put_unassigned_first_then_eligible_pockets_with_the_most_room() {
         val target = summary("target", 1_000, -235)
         val archived = summary("archived", 8_000, 8_000).let { it.copy(pocket = it.pocket.copy(archived = true)) }

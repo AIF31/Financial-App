@@ -32,6 +32,7 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import com.aif31.pocket.ui.ChoiceOption
 import com.aif31.pocket.ui.SegmentedChoice
@@ -393,7 +394,7 @@ internal fun ProductionMovementScreen(
                         amountEdited = true
                         if (error == "Escribe un importe válido") error = null
                     },
-                    prefix = { Text(inputCurrency.name, style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.primary) },
+                    prefix = { Text(inputCurrency.name, modifier = Modifier.padding(end = 6.dp), style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.primary) },
                     supportingText = if (amountIsInvalid || error == "Escribe un importe válido") {
                         { Text("Escribe un importe válido") }
                     } else {
@@ -440,6 +441,11 @@ internal fun ProductionMovementScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
+                // The ledger lets a Movement keep a Pocket archived since, so an edit still shows it as the selected one.
+                val choices = state.pockets.filterNot { it.pocket.archived || it.retiredThisPeriod }.map { it.pocket }.let { active ->
+                    val kept = initialMovement?.pocketId?.takeIf { id -> active.none { it.id == id } }
+                    active + state.pocketCatalog.filter { it.id == kept }
+                }
                 val fontScale = LocalDensity.current.fontScale
                 BoxWithConstraints {
                 // Column count follows the width available per unit of text size, so names never split mid-word.
@@ -448,22 +454,22 @@ internal fun ProductionMovementScreen(
                     modifier = Modifier.selectableGroup().padding(top = 8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    state.pockets.filterNot { it.pocket.archived || it.retiredThisPeriod }.chunked(columns).forEach { rowPockets ->
+                    choices.chunked(columns).forEach { rowPockets ->
                         Row(
                             modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             rowPockets.forEach { pocket ->
                                 PocketChoice(
-                                    name = pocket.pocket.name,
-                                    iconKey = pocket.pocket.iconKey,
-                                    available = availableByPocket[pocket.pocket.id]?.let { availableText(it, accountingCurrency) },
-                                    selected = selectedPocket == pocket.pocket.id,
+                                    name = pocket.name,
+                                    iconKey = pocket.iconKey,
+                                    available = availableByPocket[pocket.id]?.let { availableText(it, accountingCurrency) },
+                                    selected = selectedPocket == pocket.id,
                                     onSelect = {
-                                        selectedPocket = pocket.pocket.id
+                                        selectedPocket = pocket.id
                                         if (error == "Selecciona un Pocket") error = null
                                     },
-                                    modifier = Modifier.weight(1f).fillMaxHeight().testTag("movement_pocket_${pocket.pocket.name}"),
+                                    modifier = Modifier.weight(1f).fillMaxHeight().testTag("movement_pocket_${pocket.name}"),
                                 )
                             }
                             repeat(columns - rowPockets.size) { Box(Modifier.weight(1f)) }
@@ -669,7 +675,7 @@ private fun PocketChoice(
                 }
             }
             Column(Modifier.weight(1f)) {
-                Text(name, style = MaterialTheme.typography.titleSmall, maxLines = 2)
+                Text(name, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 available?.let {
                     Text(it, style = MaterialTheme.typography.labelSmall)
                 }

@@ -1,5 +1,6 @@
 package com.aif31.pocket.ui
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
@@ -19,6 +20,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.aif31.pocket.data.PocketBudgetStatus
 
@@ -52,6 +54,8 @@ internal fun PocketStatusBadge(status: PocketBudgetStatus, modifier: Modifier = 
         shape = MaterialTheme.shapes.extraLarge,
         color = presentation.container,
         contentColor = presentation.content,
+        // Its container is the Pocket card's own color, so without an outline the badge would look like indented text.
+        border = if (status == PocketBudgetStatus.UNBUDGETED) BorderStroke(1.dp, presentation.indicator) else null,
         modifier = modifier,
     ) {
         Row(
@@ -60,7 +64,7 @@ internal fun PocketStatusBadge(status: PocketBudgetStatus, modifier: Modifier = 
             verticalAlignment = Alignment.CenterVertically,
         ) {
             presentation.icon?.let { Icon(it, contentDescription = null, modifier = Modifier.size(16.dp)) }
-            Text(label, style = MaterialTheme.typography.labelMedium)
+            Text(label, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }

@@ -31,6 +31,8 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -128,6 +130,7 @@ internal fun AnalysisScreen(
     onOpenMovements: (drill: MovementDrill, title: String) -> Unit = { _, _ -> },
     sectionOrder: List<AnalysisSection> = AnalysisSection.entries,
     onSectionOrderChange: (List<AnalysisSection>) -> Unit = {},
+    snackbar: SnackbarHostState? = null,
 ) {
     val analysis = remember(state, periodId) { SpendingAnalysis.of(state, periodId) }
     val recurring = remember(state, periodId) {
@@ -146,6 +149,7 @@ internal fun AnalysisScreen(
                 },
             )
         },
+        snackbarHost = { snackbar?.let { SnackbarHost(it) } },
     ) { padding ->
         LazyColumn(
             modifier = Modifier.fillMaxSize().testTag("analysis_list"),
@@ -589,11 +593,18 @@ private fun WhenSection(analysis: SpendingAnalysis, currency: SupportedCurrency,
                 fraction = (average ?: 0).coerceAtLeast(0).toFloat() / maxAverage,
                 value = values[index],
                 valueWidth = valueWidth,
+                // Like the calendar, a day without Movements opens nothing: its empty list would claim Movements were deleted.
                 modifier = Modifier
-                    .opensMovements {
-                        val title = day.dayOfWeek.recurringSpanish().replaceFirstChar { it.uppercase() }
-                        onOpenMovements(MovementDrill.weekday(analysis.period.id, day.dayOfWeek), title)
-                    }
+                    .then(
+                        if (day.movementCount == 0) {
+                            Modifier
+                        } else {
+                            Modifier.opensMovements {
+                                val title = day.dayOfWeek.recurringSpanish().replaceFirstChar { it.uppercase() }
+                                onOpenMovements(MovementDrill.weekday(analysis.period.id, day.dayOfWeek), title)
+                            }
+                        },
+                    )
                     .semantics(mergeDescendants = true) {},
             )
         }
@@ -603,6 +614,7 @@ private fun WhenSection(analysis: SpendingAnalysis, currency: SupportedCurrency,
         start = insights.period.start,
         totalDays = insights.totalDays,
         dailyNetSpendMinor = analysis.dailyNetSpendMinor,
+        dailyMovementCount = analysis.dailyMovementCount,
         currency = currency,
         onDayClick = { date -> onOpenMovements(MovementDrill.day(analysis.period.id, date), date.format(dayTitle).replaceFirstChar { it.uppercase() }) },
         modifier = Modifier.widthIn(max = 420.dp),

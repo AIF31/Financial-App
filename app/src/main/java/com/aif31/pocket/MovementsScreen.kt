@@ -3,6 +3,14 @@ package com.aif31.pocket
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.style.TextOverflow
+import com.aif31.pocket.ui.LARGE_FONT_SCALE
+import com.aif31.pocket.ui.NO_BREAK_SPACE
+import com.aif31.pocket.ui.unbroken
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -40,9 +48,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.SwipeToDismissBox
 import androidx.compose.material3.SwipeToDismissBoxValue
@@ -52,7 +58,6 @@ import androidx.compose.material3.SwipeToDismissBoxDefaults
 import androidx.compose.material3.SwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -101,8 +106,8 @@ import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withTimeoutOrNull
 import androidx.compose.foundation.layout.fitInside
 import androidx.compose.ui.layout.WindowInsetsRulers
 import com.aif31.pocket.ui.exceptTop
@@ -113,7 +118,7 @@ internal fun MovementsScreen(
     ledger: PocketLedger,
     snackbar: SnackbarHostState,
     padding: PaddingValues,
-    undoWindowMillis: Long,
+    deletion: MovementDeletion,
     onRecordExpense: () -> Unit,
     onEditMovement: (Movement) -> Unit,
     onReviewSuggestion: (String) -> Unit = {},
@@ -123,10 +128,11 @@ internal fun MovementsScreen(
     fun currencyOf(movement: Movement): SupportedCurrency =
         state.periods.firstOrNull { it.id == movement.periodId }?.accountingCurrency ?: SupportedCurrency.SAR
     var query by rememberSaveable { mutableStateOf("") }
-    var periodIndex by rememberSaveable { mutableIntStateOf(0) }
-    var selectedPocketId by rememberSaveable { mutableStateOf<String?>(null) }
-    var currencyIndex by rememberSaveable { mutableIntStateOf(0) }
-    var methodIndex by rememberSaveable { mutableIntStateOf(0) }
+    // Filters are kept by id: a period or currency added later would shift a saved position to another choice.
+    var chosenPeriodId by rememberSaveable { mutableStateOf<String?>(null) }
+    var chosenPocketId by rememberSaveable { mutableStateOf<String?>(null) }
+    var chosenCurrency by rememberSaveable { mutableStateOf<String?>(null) }
+    var chosenMethodId by rememberSaveable { mutableStateOf<String?>(null) }
     var selectedId by rememberSaveable { mutableStateOf<String?>(null) }
     val selected = state.movements.firstOrNull { it.id == selectedId }
     val focusManager = LocalFocusManager.current
@@ -135,18 +141,22 @@ internal fun MovementsScreen(
     val scope = rememberCoroutineScope()
     val periodOptions = listOf<String?>(null) + state.periods.map { it.id }
     val pocketOptions = listOf<String?>(null) + state.pocketCatalog.map { it.id }
-    val pocketIndex = pocketOptions.indexOf(selectedPocketId).coerceAtLeast(0)
     val currencyOptions = listOf<String?>(null) + state.movements.map { it.originalCurrencyCode }.distinct()
     val methodOptions = listOf<String?>(null) + state.paymentMethods.map { it.id }
+    // A choice that no longer exists, such as the currency of a deleted Movement, filters nothing.
+    val selectedPeriodId = chosenPeriodId?.takeIf { it in periodOptions }
+    val selectedPocketId = chosenPocketId?.takeIf { it in pocketOptions }
+    val selectedCurrency = chosenCurrency?.takeIf { it in currencyOptions }
+    val selectedMethodId = chosenMethodId?.takeIf { it in methodOptions }
     // Filtering every Movement on each recomposition (each swipe frame or keystroke) is avoided for unchanged inputs.
-    val filtered = remember(state, drill, query, periodIndex, selectedPocketId, currencyIndex, methodIndex) {
+    val filtered = remember(state, drill, query, selectedPeriodId, selectedPocketId, selectedCurrency, selectedMethodId) {
         drill?.movements(state) ?: state.movements.filter { movement ->
             val text = listOfNotNull(movement.merchant, movement.note).joinToString(" ")
             (query.isBlank() || text.contains(query, ignoreCase = true)) &&
-                (periodOptions.getOrNull(periodIndex) == null || movement.periodId == periodOptions[periodIndex]) &&
+                (selectedPeriodId == null || movement.periodId == selectedPeriodId) &&
                 (selectedPocketId == null || movement.pocketId == selectedPocketId) &&
-                (currencyOptions.getOrNull(currencyIndex) == null || movement.originalCurrencyCode == currencyOptions[currencyIndex]) &&
-                (methodOptions.getOrNull(methodIndex) == null || movement.paymentMethodId == methodOptions[methodIndex])
+                (selectedCurrency == null || movement.originalCurrencyCode == selectedCurrency) &&
+                (selectedMethodId == null || movement.paymentMethodId == selectedMethodId)
         }
     }
     val periodLabels = listOf("Todos los periodos") + state.periods.map { formatPeriodRange(it.start, it.endExclusive) }
@@ -154,23 +164,15 @@ internal fun MovementsScreen(
     val currencyLabels = listOf("Todas las monedas") + currencyOptions.drop(1).map { it.orEmpty() }
     val methodLabels = listOf("Todos los métodos") + state.paymentMethods.map { it.name }
     val groupedMovements = remember(filtered) { filtered.groupBy { it.localDate }.entries.sortedByDescending { it.key } }
-    val filtersActive = query.isNotBlank() || periodIndex != 0 || selectedPocketId != null ||
-        currencyIndex != 0 || methodIndex != 0
+    val filtersActive = query.isNotBlank() || selectedPeriodId != null || selectedPocketId != null ||
+        selectedCurrency != null || selectedMethodId != null
 
-    fun deleteWithUndo(movement: Movement) {
-        selectedId = null
-        scope.launch {
-            val result = ledger.execute(LedgerCommand.DeleteMovement(movement.id))
-            if (result is LedgerResult.Deleted) {
-                haptics.performHapticFeedback(HapticFeedbackType.Confirm)
-                val action = withTimeoutOrNull(undoWindowMillis) {
-                    snackbar.showSnackbar("Movimiento eliminado", "Deshacer", duration = SnackbarDuration.Indefinite)
-                }
-                if (action == SnackbarResult.ActionPerformed) ledger.execute(LedgerCommand.RestoreMovement(result.movement))
-                else snackbar.currentSnackbarData?.dismiss()
-            }
+    // Runs in the list's scope, because a swiped card can leave before its deletion is confirmed.
+    suspend fun delete(movement: Movement): Boolean = scope.async {
+        deletion.delete(movement.id).also { deleted ->
+            if (deleted) haptics.performHapticFeedback(HapticFeedbackType.Confirm)
         }
-    }
+    }.await()
 
     LazyColumn(
         // Scrolls behind the status bar; while searching, the results end where the keyboard starts.
@@ -237,9 +239,8 @@ internal fun MovementsScreen(
                     onReview = { onReviewSuggestion(suggestion.id) },
                     onDiscard = {
                         scope.launch {
-                            if (ledger.execute(LedgerCommand.RejectSuggestion(suggestion.id)) == LedgerResult.Success) {
-                                snackbar.showSnackbar("Sugerencia descartada")
-                            }
+                            val result = ledger.execute(LedgerCommand.RejectSuggestion(suggestion.id))
+                            snackbar.showSnackbar((result as? LedgerResult.Rejected)?.message ?: "Sugerencia descartada")
                         }
                     },
                 )
@@ -272,10 +273,10 @@ internal fun MovementsScreen(
                 modifier = Modifier.testTag("history_filters"),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                item(key = "period", contentType = "history-filter") { HistoryFilter("filter_period", "Periodo", periodLabels, periodIndex) { periodIndex = it } }
-                item(key = "pocket", contentType = "history-filter") { HistoryFilter("filter_pocket", "Pocket", pocketLabels, pocketIndex) { selectedPocketId = pocketOptions[it] } }
-                item(key = "currency", contentType = "history-filter") { HistoryFilter("filter_currency", "Moneda", currencyLabels, currencyIndex) { currencyIndex = it } }
-                item(key = "method", contentType = "history-filter") { HistoryFilter("filter_method", "Método", methodLabels, methodIndex) { methodIndex = it } }
+                item(key = "period", contentType = "history-filter") { HistoryFilter("filter_period", "Periodo", periodLabels, periodOptions.indexOf(selectedPeriodId)) { chosenPeriodId = periodOptions[it] } }
+                item(key = "pocket", contentType = "history-filter") { HistoryFilter("filter_pocket", "Pocket", pocketLabels, pocketOptions.indexOf(selectedPocketId)) { chosenPocketId = pocketOptions[it] } }
+                item(key = "currency", contentType = "history-filter") { HistoryFilter("filter_currency", "Moneda", currencyLabels, currencyOptions.indexOf(selectedCurrency)) { chosenCurrency = currencyOptions[it] } }
+                item(key = "method", contentType = "history-filter") { HistoryFilter("filter_method", "Método", methodLabels, methodOptions.indexOf(selectedMethodId)) { chosenMethodId = methodOptions[it] } }
             }
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -286,10 +287,10 @@ internal fun MovementsScreen(
                 TextButton(
                     onClick = {
                         query = ""
-                        periodIndex = 0
-                        selectedPocketId = null
-                        currencyIndex = 0
-                        methodIndex = 0
+                        chosenPeriodId = null
+                        chosenPocketId = null
+                        chosenCurrency = null
+                        chosenMethodId = null
                     },
                     enabled = filtersActive,
                     modifier = Modifier.testTag("clear_filters"),
@@ -318,10 +319,11 @@ internal fun MovementsScreen(
         groupedMovements.forEach { (date, movements) ->
             item(key = "date-$date", contentType = "movement-date") {
                 val dayNet = movements.netSpendMinor()
-                Row(
+                // The total moves under the date when both don't fit on one line.
+                FlowRow(
                     modifier = Modifier.fillMaxWidth().padding(top = 8.dp).semantics(mergeDescendants = true) { heading() },
                     horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
+                    itemVerticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
                         formatMovementDate(date, state.currentLocalDate),
@@ -331,8 +333,8 @@ internal fun MovementsScreen(
                     if (movements.map(::currencyOf).distinct().size == 1) {
                         val dayCurrency = currencyOf(movements.first())
                         Text(
-                            if (dayNet < 0) "Devuelto en el día ${MoneyText.format(-dayNet, dayCurrency)}"
-                            else "Total del día ${MoneyText.format(dayNet, dayCurrency)}",
+                            if (dayNet < 0) "Devuelto en el día ${MoneyText.unbroken(-dayNet, dayCurrency)}"
+                            else "Total del día ${MoneyText.unbroken(dayNet, dayCurrency)}",
                             style = MaterialTheme.typography.labelLarge,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -341,7 +343,7 @@ internal fun MovementsScreen(
             }
             items(movements, key = { it.id }, contentType = { "movement" }) { movement ->
                 SwipeToDeleteMovement(
-                    onDelete = { deleteWithUndo(movement) },
+                    onDelete = { delete(movement) },
                     modifier = Modifier.animateItem(),
                 ) {
                     MovementCard(
@@ -349,9 +351,13 @@ internal fun MovementsScreen(
                         accountingCurrency = currencyOf(movement),
                         iconKey = state.pocketCatalog.firstOrNull { it.id == movement.pocketId }?.iconKey
                             ?: PocketIconKey.forName(movement.pocketName),
-                        onClick = { selectedId = movement.id },
+                        onClick = {
+                            // The search keyboard would otherwise stay up and cover the dialog's buttons.
+                            focusManager.clearFocus()
+                            selectedId = movement.id
+                        },
                         onEdit = { onEditMovement(movement) },
-                        onDelete = { deleteWithUndo(movement) },
+                        onDelete = { scope.launch { delete(movement) } },
                     )
                 }
             }
@@ -362,7 +368,7 @@ internal fun MovementsScreen(
             movement = movement,
             accountingCurrency = currencyOf(movement),
             onEdit = { onEditMovement(movement); selectedId = null },
-            onDelete = { deleteWithUndo(movement) },
+            onDelete = { selectedId = null; scope.launch { delete(movement) } },
             onDismiss = { selectedId = null },
         )
     }
@@ -389,10 +395,10 @@ private fun EmptyHistory(title: String, body: String, actionLabel: String? = nul
     }
 }
 
-/** Swipe from the end edge to delete; the list's undo snackbar provides recovery. */
+/** Swipe from the end edge to delete; the undo snackbar provides recovery. [onDelete] says whether it was deleted. */
 @Composable
 private fun SwipeToDeleteMovement(
-    onDelete: () -> Unit,
+    onDelete: suspend () -> Boolean,
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit,
 ) {
@@ -401,8 +407,16 @@ private fun SwipeToDeleteMovement(
     val threshold = SwipeToDismissBoxDefaults.positionalThreshold
     val dismissState = remember { SwipeToDismissBoxState(SwipeToDismissBoxValue.Settled, threshold) }
     val currentOnDelete by rememberUpdatedState(onDelete)
+    val scope = rememberCoroutineScope()
     // Stable callback so the box's settle effect runs once per dismissal rather than on every recomposition.
-    val handleDismiss = remember { { value: SwipeToDismissBoxValue -> if (value == SwipeToDismissBoxValue.EndToStart) currentOnDelete() } }
+    val handleDismiss = remember {
+        { value: SwipeToDismissBoxValue ->
+            if (value == SwipeToDismissBoxValue.EndToStart) {
+                // A Movement that could not be deleted is still in the list, so its card slides back.
+                scope.launch { if (!currentOnDelete()) dismissState.reset() }
+            }
+        }
+    }
     SwipeToDismissBox(
         state = dismissState,
         modifier = modifier,
@@ -449,6 +463,14 @@ private fun SuggestionCard(
         possibleDuplicate -> reviewHint(ReviewReason.POSSIBLE_DUPLICATE)
         else -> reviewHint(ReviewReason.NEW_MERCHANT)
     }
+    val stacked = LocalDensity.current.fontScale > LARGE_FONT_SCALE
+    val amount: @Composable () -> Unit = {
+        Text(
+            "-$NO_BREAK_SPACE" + MoneyText.unbroken(suggestion.amountMinor, suggestion.currency),
+            style = MaterialTheme.typography.titleMedium,
+            color = MaterialTheme.colorScheme.onTertiaryContainer,
+        )
+    }
     Card(
         modifier = Modifier.fillMaxWidth().testTag("movement_suggestion").clickable(onClick = onReview),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer),
@@ -468,7 +490,10 @@ private fun SuggestionCard(
                     suggestion.merchant ?: "Comercio sin identificar",
                     style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.onTertiaryContainer,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis,
                 )
+                if (stacked) amount()
                 Text(
                     "$source · ${formatMovementDate(detectedAt.toLocalDate(), today)} " +
                         detectedAt.format(DateTimeFormatter.ofPattern("HH:mm")),
@@ -477,11 +502,7 @@ private fun SuggestionCard(
                 )
                 Text(hint, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onTertiaryContainer)
             }
-            Text(
-                "- " + MoneyText.format(suggestion.amountMinor, suggestion.currency),
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onTertiaryContainer,
-            )
+            if (!stacked) amount()
         }
         Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
@@ -508,6 +529,43 @@ private fun MovementCard(
         .atZone(ZoneId.of(movement.zoneId))
         .format(DateTimeFormatter.ofPattern("HH:mm"))
     val converted = movement.originalCurrencyCode != accountingCurrency.name && movement.originalAmountMinor != null
+    // At a large font scale the amounts move under the name, so neither is squeezed into a few letters per line.
+    val stacked = LocalDensity.current.fontScale > LARGE_FONT_SCALE
+    val amounts: @Composable () -> Unit = {
+        Column(
+            horizontalAlignment = if (stacked) Alignment.Start else Alignment.End,
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Text(
+                (if (isRefund) "+" else "-") + NO_BREAK_SPACE + MoneyText.unbroken(movement.accountingAmountMinor, accountingCurrency),
+                style = MaterialTheme.typography.titleMedium,
+                color = amountColor,
+            )
+            when {
+                // Two short lines leave the merchant more room than one long one.
+                converted -> Column(horizontalAlignment = if (stacked) Alignment.Start else Alignment.End) {
+                    val (original, status) = movement.originalAmountParts()
+                    listOf(original, status).forEach {
+                        Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+                isRefund -> MovementStatusBadge(
+                    "Devolución",
+                    Icons.Default.CheckCircle,
+                    MaterialTheme.colorScheme.primaryContainer,
+                    MaterialTheme.colorScheme.onPrimaryContainer,
+                )
+                // Manual expenses need no badge; one recorded from a notification says so.
+                isAutoRecordedMovement(movement.id) -> MovementStatusBadge(
+                    "Detectado",
+                    Icons.Default.NotificationsActive,
+                    MaterialTheme.colorScheme.secondaryContainer,
+                    MaterialTheme.colorScheme.onSecondaryContainer,
+                )
+            }
+            Text(time, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+        }
+    }
 
     Card(
         onClick = onClick,
@@ -543,44 +601,23 @@ private fun MovementCard(
                     movement.merchant?.takeIf { it.isNotBlank() }
                         ?: if (isRefund) "Devolución ${movement.pocketName}" else movement.pocketName,
                     style = MaterialTheme.typography.titleMedium,
+                    // Bank merchant strings can run long; the detail dialog shows them whole.
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis,
                 )
                 Text(
                     listOfNotNull(movement.pocketName, movement.paymentMethodName).joinToString(" · "),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     style = MaterialTheme.typography.bodyMedium,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis,
                 )
                 movement.note?.takeIf { it.isNotBlank() }?.let {
-                    Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall, maxLines = 2)
+                    Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
+                if (stacked) amounts()
             }
-            Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(
-                    (if (isRefund) "+ " else "- ") + MoneyText.format(movement.accountingAmountMinor, accountingCurrency),
-                    style = MaterialTheme.typography.titleMedium,
-                    color = amountColor,
-                )
-                when {
-                    converted -> Text(
-                        movement.originalAmountLabel(),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                    isRefund -> MovementStatusBadge(
-                        "Devolución",
-                        Icons.Default.CheckCircle,
-                        MaterialTheme.colorScheme.primaryContainer,
-                        MaterialTheme.colorScheme.onPrimaryContainer,
-                    )
-                    // Manual expenses need no badge; one recorded from a notification says so.
-                    isAutoRecordedMovement(movement.id) -> MovementStatusBadge(
-                        "Detectado",
-                        Icons.Default.NotificationsActive,
-                        MaterialTheme.colorScheme.secondaryContainer,
-                        MaterialTheme.colorScheme.onSecondaryContainer,
-                    )
-                }
-                Text(time, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
-            }
+            if (!stacked) amounts()
         }
     }
 }
@@ -613,7 +650,7 @@ private fun MovementDetailDialog(
         onDismissRequest = onDismiss,
         title = { Text(movement.pocketName) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
                     "${if (isRefund) "Devolución" else "Gasto"} ${MoneyText.format(movement.accountingAmountMinor, accountingCurrency)}",
                     style = MaterialTheme.typography.titleLarge,
@@ -689,10 +726,12 @@ private fun HistoryFilter(
     }
 }
 
-/** "USD 67.00 · Confirmado": the original amount with its conversion status. */
-private fun Movement.originalAmountLabel(): String =
-    "$originalCurrencyCode ${MoneyText.grouped(originalAmountMinor ?: 0)} · " +
+/** "USD 67.00" and "Confirmado": the original amount and its conversion status. */
+private fun Movement.originalAmountParts(): Pair<String, String> =
+    "$originalCurrencyCode$NO_BREAK_SPACE${MoneyText.grouped(originalAmountMinor ?: 0)}" to
         if (conversionStatus == ConversionStatus.CONFIRMED) "Confirmado" else "Estimado"
+
+private fun Movement.originalAmountLabel(): String = originalAmountParts().toList().joinToString(" · ")
 
 private fun formatMovementDate(date: LocalDate, today: LocalDate): String {
     val formatter = DateTimeFormatter.ofPattern("EEE d MMM", Locale.forLanguageTag("es"))

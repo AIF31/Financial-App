@@ -91,6 +91,7 @@ internal fun SettingsScreen(
             onRequestNotificationPermission = onRequestNotificationPermission,
             notificationPermissionRevision = notificationPermissionRevision,
             padding = padding,
+            snackbar = snackbar,
             onBack = { onSectionChange(null) },
         )
         return
@@ -121,6 +122,7 @@ internal fun SettingsScreen(
         notificationPermissionRevision = notificationPermissionRevision,
         padding = padding,
         section = selectedSection,
+        snackbar = snackbar,
         onBack = { onSectionChange(null) },
     )
 }
@@ -136,6 +138,7 @@ private fun CurrencySettingsRoute(
     onRequestNotificationPermission: () -> Unit,
     notificationPermissionRevision: Int,
     padding: PaddingValues,
+    snackbar: SnackbarHostState?,
     onBack: () -> Unit,
 ) {
     val currentPeriod = state.currentPeriod ?: return
@@ -260,22 +263,23 @@ private fun CurrencySettingsRoute(
             onConfirmTransition = {
                 val quote = (quoteState as? CurrencyQuoteState.Ready)?.quote ?: return@CurrencySettingsContent
                 scope.launch {
-                    ledger.execute(
+                    ledger.executeReporting(
                         LedgerCommand.ScheduleCurrencyChange(
                             targetCurrency = quote.quote,
                             rate = quote.rate,
                             effectiveDate = activationDate,
                             source = quote.source,
                             quoteEffectiveDate = quote.effectiveDate,
-                        )
+                        ),
+                        snackbar,
                     )
                 }
             },
             onCancelPendingTransition = {
-                scope.launch { ledger.execute(LedgerCommand.CancelCurrencyChange) }
+                scope.launch { ledger.executeReporting(LedgerCommand.CancelCurrencyChange, snackbar) }
             },
             onRevertCurrentPeriod = {
-                scope.launch { ledger.execute(LedgerCommand.RevertCurrencyChange(currentPeriod.id)) }
+                scope.launch { ledger.executeReporting(LedgerCommand.RevertCurrencyChange(currentPeriod.id), snackbar) }
             },
             onFxRateAlertChange = { settings -> applyFxRateAlert(settings) },
             onRetryFxRateAlert = { applyFxRateAlert(preferences.fxRateAlert, reschedule = true) },
@@ -300,6 +304,7 @@ private fun SettingsDetailScreen(
     notificationPermissionRevision: Int,
     padding: PaddingValues,
     section: SettingsSection,
+    snackbar: SnackbarHostState?,
     onBack: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
@@ -408,7 +413,7 @@ private fun SettingsDetailScreen(
                             funds,
                             { funds = it },
                             label = { Text("Fondos nuevos ${selectedFundsCurrency.name}") },
-                            prefix = { Text(selectedFundsCurrency.name) },
+                            prefix = { Text(selectedFundsCurrency.name, Modifier.padding(end = 4.dp)) },
                             singleLine = true,
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),
                             keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() }),
@@ -579,7 +584,7 @@ private fun SettingsDetailScreen(
                             options = listOf(ChoiceOption<String?>(null, "Ninguno", "default_payment_none")) +
                                 state.paymentMethods.filterNot { it.archived }.map { ChoiceOption<String?>(it.id, it.name, "default_payment_${it.name}") },
                             selected = state.defaultPaymentMethodId,
-                            onSelect = { id -> scope.launch { ledger.execute(LedgerCommand.SetDefaultPaymentMethod(id)) } },
+                            onSelect = { id -> scope.launch { ledger.executeReporting(LedgerCommand.SetDefaultPaymentMethod(id), snackbar) } },
                         )
                         HorizontalDivider(Modifier.padding(vertical = 8.dp))
                         SectionHeader(if (editingMethod == null) "Añadir método" else "Editar método")
@@ -617,7 +622,7 @@ private fun SettingsDetailScreen(
                         editing = editingMethod == method.id,
                         archived = method.archived,
                         onEdit = { editingMethod = method.id; methodName = method.name },
-                        onToggleArchive = { scope.launch { ledger.execute(LedgerCommand.ArchivePaymentMethod(method.id, !method.archived)) } },
+                        onToggleArchive = { scope.launch { ledger.executeReporting(LedgerCommand.ArchivePaymentMethod(method.id, !method.archived), snackbar) } },
                         modifier = Modifier.testTag("payment_method_${method.name}"),
                     )
                 }
@@ -645,7 +650,7 @@ private fun SettingsDetailScreen(
                             templateAmount,
                             { templateAmount = it },
                             label = { Text("Importe ${templateInputCurrency.name}") },
-                            prefix = { Text(templateInputCurrency.name) },
+                            prefix = { Text(templateInputCurrency.name, Modifier.padding(end = 4.dp)) },
                             singleLine = true,
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),
                             keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() }),
@@ -711,7 +716,7 @@ private fun SettingsDetailScreen(
                             templateMethodId = template.paymentMethodId
                             templateInputCurrency = template.inputCurrency
                         },
-                        onToggleArchive = { scope.launch { ledger.execute(LedgerCommand.ArchiveTemplate(template.id, !template.archived)) } },
+                        onToggleArchive = { scope.launch { ledger.executeReporting(LedgerCommand.ArchiveTemplate(template.id, !template.archived), snackbar) } },
                     )
                 }
             }

@@ -7,13 +7,18 @@ import androidx.work.NetworkType
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import androidx.work.testing.WorkManagerTestInitHelper
+import com.aif31.pocket.PocketApplication
 import com.aif31.pocket.notifications.WorkFxRateAlertScheduler
 import com.aif31.pocket.notifications.fxRateAlertScheduler
 import java.time.Clock
+import java.time.Duration
 import java.time.Instant
 import java.time.LocalTime
+import java.time.ZoneId
 import java.time.ZoneOffset
+import java.time.temporal.ChronoUnit
 import java.util.UUID
+import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
@@ -25,6 +30,7 @@ import org.robolectric.annotation.Config
 @Config(sdk = [35])
 class ReminderSchedulerTest {
     private val context = ApplicationProvider.getApplicationContext<Context>()
+    private val riyadh = ZoneId.of("Asia/Riyadh")
 
     @After
     fun tearDown() {
@@ -72,15 +78,55 @@ class ReminderSchedulerTest {
         scheduler.apply(enabled = true, time = LocalTime.of(9, 0))
         val work = manager.getWorkInfosForUniqueWork("daily-fx-rate").get().single()
 
-        scheduler.realign(work.id, LocalTime.of(9, 0)).get()
+        runBlocking { scheduler.realign(work.id, LocalTime.of(9, 0)) }
         assertEquals(nextNine, manager.getWorkInfosForUniqueWork("daily-fx-rate").get().single().nextScheduleTimeMillis)
-        scheduler.realign(work.id, LocalTime.of(7, 30)).get()
+        runBlocking { scheduler.realign(work.id, LocalTime.of(7, 30)) }
 
         val realigned = manager.getWorkInfosForUniqueWork("daily-fx-rate").get().single()
         assertEquals(work.id, realigned.id)
         assertEquals(Instant.parse("2026-10-22T04:30:00Z").toEpochMilli(), realigned.nextScheduleTimeMillis)
         assertEquals(NetworkType.CONNECTED, realigned.constraints.requiredNetworkType)
     }
+
+    @Test
+    fun `a reminder that ran late returns to its chosen time instead of drifting`() {
+        WorkManagerTestInitHelper.initializeTestWorkManager(context)
+        val app = context as PocketApplication
+        val manager = WorkManager.getInstance(context)
+        val time = LocalTime.now(riyadh).minusHours(2).withSecond(0).withNano(0)
+        runBlocking { app.preferences.setReminder(true, time) }
+        // Scheduled three hours ago for a run due two hours ago, which happens now: WorkManager then counts its 24
+        // hours from now, two hours past the chosen time.
+        reminderScheduler(context, Clock.offset(Clock.systemUTC(), Duration.ofHours(-3))).apply(enabled = true, time = time)
+        assertNotEquals(time, manager.nextReminderTime())
+
+        // Runs the work through WorkManager itself, which restarts the period when the worker finishes.
+        WorkManagerTestInitHelper.getTestDriver(context)!!.setInitialDelayMet(manager.singleReminderId())
+
+        val deadline = System.nanoTime() + Duration.ofSeconds(10).toNanos()
+        while (manager.nextReminderTime() != time && System.nanoTime() < deadline) Thread.sleep(20)
+        assertEquals(time, manager.nextReminderTime())
+    }
+
+    @Test
+    fun `a reminder that ran slightly early is not repeated the same day`() {
+        WorkManagerTestInitHelper.initializeTestWorkManager(context)
+        // 20:59:30 in Riyadh, half a minute before the chosen time.
+        val scheduler = reminderScheduler(context, Clock.fixed(Instant.parse("2026-10-21T17:59:30Z"), ZoneOffset.UTC))
+        val manager = WorkManager.getInstance(context)
+        scheduler.apply(enabled = true, time = LocalTime.of(21, 0))
+
+        runBlocking { scheduler.realign(manager.singleReminderId(), LocalTime.of(21, 0)) }
+
+        val next = manager.getWorkInfosForUniqueWork("daily-spending-review").get().single().nextScheduleTimeMillis
+        assertEquals(Instant.parse("2026-10-22T18:00:00Z"), Instant.ofEpochMilli(next))
+    }
+
+    /** When the reminder runs next, to the minute; null while it is running. */
+    private fun WorkManager.nextReminderTime(): LocalTime? =
+        getWorkInfosForUniqueWork("daily-spending-review").get().single()
+            .takeIf { it.state == WorkInfo.State.ENQUEUED }
+            ?.let { Instant.ofEpochMilli(it.nextScheduleTimeMillis).atZone(riyadh).toLocalTime().truncatedTo(ChronoUnit.MINUTES) }
 
     private fun WorkManager.singleReminderId(): UUID =
         getWorkInfosForUniqueWork("daily-spending-review").get().single().id
