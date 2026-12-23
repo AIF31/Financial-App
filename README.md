@@ -73,4 +73,4 @@ Device tests are configured on the `pixel6Api35` Gradle Managed Device:
 ./gradlew :app:pixel6Api35DebugAndroidTest
 ```
 
-CI runs this API 35 `aosp-atd` profile with KVM enabled and retains its test reports and additional outputs for 14 days, including failed runs.
+CI compiles these tests but doesn't run them. Run them on a development host with emulator acceleration before merging changes that affect the app; [`Info/ubuntu-development.md`](Info/ubuntu-development.md) has the full command.

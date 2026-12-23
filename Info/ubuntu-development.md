@@ -79,9 +79,9 @@ python3 .agents/skills/gradle-run/scripts/gradle_run.py run \
   --no-daemon
 ```
 
-Run this before finishing an active workflow, or create a new workflow and update `gradle_workflow_id` if the host checks are already finished. The task and properties match the repository's current CI gate. Gradle provisions and tears down the disposable device; retain its reports under `app/build/outputs/androidTest-results/managedDevice/` and confirm that tests actually executed.
+Run this before finishing an active workflow, or create a new workflow and update `gradle_workflow_id` if the host checks are already finished. CI compiles the device tests but doesn't run them, so this local run is the only device gate. Gradle provisions and tears down the disposable device; retain its reports under `app/build/outputs/androidTest-results/managedDevice/` and confirm that tests actually executed.
 
-If KVM is unavailable or inaccessible, continue host validation and use the Ubuntu CI managed-device job for device evidence. Containers and WSL may need host virtualization configuration; their lack of acceleration is an infrastructure limitation, not an Ubuntu app-build incompatibility. Record that device tests were not locally executed.
+If KVM is unavailable or inaccessible, continue host validation and run the device tests on another development host with acceleration. Containers and WSL may need host virtualization configuration; their lack of acceleration is an infrastructure limitation, not an Ubuntu app-build incompatibility. Record that device tests were not locally executed.
 
 ## Signed releases and personal devices
 
