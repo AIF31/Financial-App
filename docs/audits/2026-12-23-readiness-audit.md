@@ -14,7 +14,7 @@ gave no feedback. Fixes start from `a7db1f4` on `fix/readiness-audit`.
 | Daily reminder, rate alert | After a clock correction, a run minutes early would be repeated the same day | A run up to five minutes early counts as that day's |
 | Alerts | Movement and pace alerts used the opaque launcher icon, which Android draws as a blob | `ic_stat_pocket` |
 | Deleting Movements | A second deletion took away the first one's Undo, and changing tab withdrew it | `MovementDeletion` offers one Undo for the series, in the app's scope; Análisis and Comparar show it too |
-| Deleting Movements | A double tap on **Eliminar** also reported "Movimiento inexistente" | The second tap joins the deletion under way |
+| Deleting Movements | A double tap on **Eliminar** also reported "Movimiento inexistente" | The second tap joins the deletion under way, or is ignored once it finished |
 | Refused changes | Restoring a Pocket or template, archiving a method, changing currency and others failed silently | `executeReporting` shows the reason |
 | Refused swipe delete | The card stayed off screen | It slides back |
 | Double taps | Two quick taps could open two forms, or close two screens | Navigation acts only from the route a control belongs to |
@@ -37,7 +37,7 @@ Averages drop fractions of a cent (45.50 over 29 days shows 1.56).
 
 ## Verification
 
-- `:app:testDebugUnitTest`: 505 tests, none failed. `:app:lintDebug`, `:app:assembleDebugAndroidTest` and `:app:assembleRelease` passed.
+- `:app:testDebugUnitTest`: 506 tests, none failed. `:app:lintDebug`, `:app:assembleDebugAndroidTest` and `:app:assembleRelease` passed.
 - `:app:pixel6Api35DebugAndroidTest`: all 30 tests passed on the reviewed code, including the 2 large visual tours.
 - An API 37 emulator at 1080 x 2340 and 450 dpi, the S25 Ultra's default size: 12 periods, 8 Pockets, and 749 or 4,829
   synthetic Movements, with long, Arabic, emoji and one-letter names, at font scales 1.0, 1.3 and 2.0; first-run setup and empty states.

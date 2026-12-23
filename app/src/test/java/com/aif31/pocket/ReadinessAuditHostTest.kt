@@ -39,7 +39,11 @@ class ReadinessAuditHostTest {
         runBlocking { it.execute(LedgerCommand.Initialize(10_000_000)) }
     }
 
-    @After fun tearDown() = database.close()
+    @After fun tearDown() {
+        // The screen goes first: it may still be reading a change the test has already seen.
+        compose.activityRule.scenario.close()
+        database.close()
+    }
 
     private fun state() = runBlocking { ledger.state.first { !it.needsOnboarding } }
     private fun pocketId(name: String) = state().pockets.first { it.pocket.name == name }.pocket.id
@@ -259,9 +263,19 @@ class ReadinessAuditHostTest {
         assertEquals(12f, gap.value, 1f)
     }
 
-    @Test fun a_double_tap_on_delete_reports_no_missing_movement() {
+    @Test fun a_double_tap_on_delete_reports_no_missing_movement() = doubleTapDelete(ledger)
+
+    @Test fun a_second_tap_after_the_deletion_finished_reports_no_missing_movement() = doubleTapDelete(
+        object : PocketLedger by ledger {
+            // Finishes before the second tap arrives, as a fast deletion on a busy frame would.
+            override suspend fun execute(command: LedgerCommand) =
+                if (command is LedgerCommand.DeleteMovement) runBlocking { ledger.execute(command) } else ledger.execute(command)
+        },
+    )
+
+    private fun doubleTapDelete(ledger: PocketLedger) {
         expense("once", "Repetido")
-        open("Movimientos")
+        open("Movimientos", ledger)
         compose.onNodeWithText("Repetido").performClick()
         compose.onNodeWithText("Eliminar").doubleTap()
         compose.waitUntilExactlyOneExists(hasText("Deshacer"), 5_000)

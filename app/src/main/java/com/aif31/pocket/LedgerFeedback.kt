@@ -58,8 +58,10 @@ internal class MovementDeletion(
                 true
             }
             is LedgerResult.Rejected -> {
-                scope.launch { snackbar.showSnackbar(result.message) }
-                false
+                // A second tap can also arrive once the deletion has finished; Undo already covers that Movement.
+                val alreadyDeleted = undoable.any { it.id == movementId }
+                if (!alreadyDeleted) scope.launch { snackbar.showSnackbar(result.message) }
+                alreadyDeleted
             }
             LedgerResult.Success -> true
         }
