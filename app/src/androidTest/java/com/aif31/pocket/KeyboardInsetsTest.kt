@@ -1,6 +1,7 @@
 package com.aif31.pocket
 
 import android.content.Intent
+import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
@@ -11,6 +12,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.waitUntilExactlyOneExists
 import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
@@ -51,22 +53,33 @@ class KeyboardInsetsTest {
 
     private fun launch() = ActivityScenario.launch<MainActivity>(Intent(app, MainActivity::class.java))
 
-    /** The keyboard's top edge in window pixels, once it has finished sliding in. */
+    /**
+     * The keyboard's top edge in window pixels, once it has finished sliding in. On a freshly booted emulator the
+     * keyboard first reports itself visible with no height, and the form's own request to show it can be lost, so a
+     * keyboard without height does not count and a missing one is requested again.
+     */
     private fun ActivityScenario<MainActivity>.settledKeyboardTop(): Float {
         var previous = -1
         var top = -1
-        compose.waitUntil(10_000) {
-            onActivity { activity ->
-                val root = activity.window.decorView
-                val insets = ViewCompat.getRootWindowInsets(root)
-                top = if (insets?.isVisible(WindowInsetsCompat.Type.ime()) == true) {
-                    root.height - insets.getInsets(WindowInsetsCompat.Type.ime()).bottom
-                } else {
-                    -1
+        var observed = "nothing observed"
+        try {
+            compose.waitUntil(10_000) {
+                onActivity { activity ->
+                    val root = activity.window.decorView
+                    val insets = ViewCompat.getRootWindowInsets(root)
+                    val visible = insets?.isVisible(WindowInsetsCompat.Type.ime()) == true
+                    val height = insets?.getInsets(WindowInsetsCompat.Type.ime())?.bottom ?: 0
+                    observed = "visible=$visible, height=$height, windowFocus=${root.hasWindowFocus()}"
+                    top = if (visible && height > 0) root.height - height else -1
+                    if (!visible) {
+                        WindowCompat.getInsetsController(activity.window, root).show(WindowInsetsCompat.Type.ime())
+                    }
                 }
+                compose.waitForIdle()
+                (top > 0 && top == previous).also { previous = top }
             }
-            compose.waitForIdle()
-            (top > 0 && top == previous).also { previous = top }
+        } catch (timeout: ComposeTimeoutException) {
+            throw AssertionError("The keyboard never settled: $observed", timeout)
         }
         return top.toFloat()
     }

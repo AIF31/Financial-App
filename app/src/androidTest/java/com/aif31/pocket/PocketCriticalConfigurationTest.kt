@@ -237,6 +237,8 @@ class PocketCriticalConfigurationTest {
         launch().use { scenario ->
             compose.waitUntilExactlyOneExists(hasTestTag("contextual_add"), 10_000)
             compose.onNodeWithTag("contextual_add").performClick()
+            // On CI's emulator the form can still be opening when the click returns.
+            compose.waitUntilExactlyOneExists(hasTestTag("movement_pocket_Supermercado"), 10_000)
             scenario.hideKeyboard()
             // On CI's emulator the keyboard can still be animating in, and a tap on the Pocket then lands on the
             // keyboard. The semantics click selects it whatever covers it; saving still happens with the keyboard up.
